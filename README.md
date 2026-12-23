@@ -20,24 +20,11 @@
 
 点击上面的按钮，Netlify 会自动读取仓库中的 [`netlify.toml`](netlify.toml)：构建命令为 `npm run build`，发布目录为 `dist`，Node 版本为 20。授权后几分钟内就能拿到线上地址，无需任何手动配置。
 
-### 🤖 GitHub Actions 自动发布
+### 🔄 自动部署
 
-仓库内置了 [`.github/workflows/deploy-netlify.yml`](.github/workflows/deploy-netlify.yml)：每次推送到 `main` 分支，或在 Actions 页面手动触发，都会自动执行
+仓库根目录的 [`netlify.toml`](netlify.toml) 已经写好了构建配置，把 GitHub 仓库连接到 Netlify 后，**每次推送到 `main` 分支，Netlify 会自动重新构建并发布**，无需额外配置，也不依赖 GitHub Actions。
 
-```
-npm ci → npm run lint → npm run test → npm run build → netlify deploy --prod
-```
-
-只有类型检查和单元测试全部通过，才会真正发布，避免把坏代码推到线上。
-
-首次启用前，请在 GitHub 仓库的 `Settings → Secrets and variables → Actions` 中添加两个 Secret：
-
-| Secret 名称 | 获取位置 |
-| --- | --- |
-| `NETLIFY_AUTH_TOKEN` | Netlify 头像菜单 → User settings → Applications → Personal access tokens → New access token |
-| `NETLIFY_SITE_ID` | Netlify 站点 → Site settings → General → Site information → Site ID |
-
-> 推荐顺序：先用上面的 Deploy 按钮创建一次站点，拿到 Site ID，再回到 GitHub 配置这两个 Secret，之后每次推送都会自动更新线上站点。
+如需手动发布，执行 `npm run build` 后把 `dist` 目录拖到 Netlify 的 Deploys 页面即可。
 
 ---
 
@@ -87,7 +74,7 @@ npm ci → npm run lint → npm run test → npm run build → netlify deploy --
 ### 5. 部署自动化
 
 - 新增 [`netlify.toml`](netlify.toml)：固定 Node 20、构建命令与 `dist` 发布目录、SPA 回退规则。
-- 新增 [GitHub Actions 工作流](.github/workflows/deploy-netlify.yml)：推送到 `main` 自动执行 `npm ci → lint → test → build → netlify deploy --prod`，检查不通过不会上线。
+- 连接 GitHub 仓库后，Netlify 会在每次推送到 `main` 时自动构建并发布，站点地址：[lianpy.netlify.app](https://lianpy.netlify.app/)。
 - README 增加 Netlify 一键部署按钮。
 
 ### 6. 其他细节
