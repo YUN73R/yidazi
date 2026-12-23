@@ -15,7 +15,7 @@
 ## ☁️ 一键部署到 Netlify
 
 <a href="https://app.netlify.com/start/deploy?repository=https://github.com/YUN73R/yidazi">
-  <img src="https://www.netlify.com/img/deploy/button.svg" alt="Deploy to Netlify" width="292" height="80" />
+  <img src="https://www.netlify.com/img/deploy/button.svg" alt="Deploy to Netlify" width="180" height="50" />
 </a>
 
 点击上面的按钮，Netlify 会自动读取仓库中的 [`netlify.toml`](netlify.toml)：构建命令为 `npm run build`，发布目录为 `dist`，Node 版本为 20。授权后几分钟内就能拿到线上地址，无需任何手动配置。
