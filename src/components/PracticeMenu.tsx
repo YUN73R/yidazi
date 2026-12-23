@@ -1,18 +1,17 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Edit3, BookOpen, Dices } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, Edit3, BookOpen, Dices, Eraser, Play } from 'lucide-react';
 import { Language, Level } from '../types';
 import { i18n } from '../data/i18n';
-import { pinyin, customPinyin } from 'pinyin-pro';
+import { customPinyin } from 'pinyin-pro';
 import { motion } from 'motion/react';
 import { BUILT_IN_ARTICLES } from '../data/articles';
+import { tokenizeForPractice } from '../utils/tokenize';
 
 // Custom pronunciations for specific ancient Chinese poem contexts
 customPinyin({
    '朝辞': 'zhao ci',
-   '重山': 'chong shan',
    '万重': 'wan chong',
-   '一日还': 'yi ri huan',
-   '还': 'huan'
+   '一日还': 'yi ri huan'
 });
 
 interface PracticeMenuProps {
@@ -23,50 +22,22 @@ interface PracticeMenuProps {
 
 export default function PracticeMenu({ lang, onBack, onSelectArticle }: PracticeMenuProps) {
   const t = i18n[lang];
-  
+  const [customText, setCustomText] = useState('');
+  const [isEmptyError, setIsEmptyError] = useState(false);
+
   const createLevel = (title: string, rawText: string, mode: 'poem' | 'standard' = 'poem') => {
-    // Basic tokenizer: separate by Chinese chars and English words
-    const tokens: any[] = [];
-    
-    // Split text into characters/words, including newlines
-    const chunks = rawText.split(/([a-zA-Z]+|\s+|[^\u4e00-\u9fa5a-zA-Z\s]+|[\u4e00-\u9fa5])/g).filter(Boolean);
-    const fullPinyinArray = pinyin(rawText, { toneType: 'none', type: 'array', v: true });
-    let globalIndex = 0;
-    
-    for (const chunk of chunks) {
-      if (chunk === '\n') {
-        tokens.push({ type: 'newline' });
-        globalIndex += 1;
-        continue;
-      }
-      if (!chunk.trim() && chunk !== ' ') {
-        globalIndex += chunk.length;
-        continue; 
-      }
-      
-      // Is Chinese char?
-      if (/^[\u4e00-\u9fa5]+$/.test(chunk)) {
-        for (const char of chunk) {
-          tokens.push({ text: char, pinyin: fullPinyinArray[globalIndex] });
-          globalIndex += 1;
-        }
-      } else if (/^[a-zA-Z]+$/.test(chunk)) {
-        tokens.push({ text: chunk });
-        globalIndex += chunk.length;
-      } else if (chunk.trim()) {
-        tokens.push({ text: chunk });
-        globalIndex += chunk.length;
-      } else if (chunk === ' ') {
-        globalIndex += 1;
-      }
+    const tokens = tokenizeForPractice(rawText);
+    if (tokens.length === 0) {
+      setIsEmptyError(true);
+      return;
     }
 
     const level: Level = {
-      id: Date.now(), 
-      stage: 101, 
+      id: Date.now(),
+      stage: 101,
       title: { en: title, zh: title },
-      description: { en: 'Free Practice Practice', zh: '自由练习模式' },
-      content: tokens.filter(t => t !== ' '),
+      description: { en: 'Free Practice Mode', zh: '自由练习模式' },
+      content: tokens,
       mode
     };
 
@@ -76,6 +47,15 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
   const handleRandom = () => {
     const randomArticle = BUILT_IN_ARTICLES[Math.floor(Math.random() * BUILT_IN_ARTICLES.length)];
     createLevel(randomArticle.title, randomArticle.text);
+  };
+
+  const handleCustomStart = () => {
+    if (!customText.trim()) {
+      setIsEmptyError(true);
+      return;
+    }
+    setIsEmptyError(false);
+    createLevel(t.customText, customText, 'poem');
   };
 
   const getCardDesign = (title: string, index: number) => {
@@ -89,16 +69,16 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
     else if (title.includes('绝句')) design = { bg: 'from-yellow-200 to-green-300', emoji: '🦆' };
     else if (title.includes('帝城')) design = { bg: 'from-sky-300 to-blue-500', emoji: '⛵' };
     else if (title.includes('咏柳')) design = { bg: 'from-emerald-200 to-teal-400', emoji: '🌿' };
-    
+
     // Fallbacks if not matched
     const fallbacks = [
       { bg: 'from-rose-200 to-pink-300', emoji: '🌸' },
       { bg: 'from-violet-200 to-purple-300', emoji: '✨' },
       { bg: 'from-amber-200 to-orange-300', emoji: '🌅' }
     ];
-    
+
     if (design.emoji === '🏞️') design = fallbacks[index % fallbacks.length];
-    
+
     return design;
   };
 
@@ -106,11 +86,11 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
     <div className="flex flex-col h-full w-full bg-slate-50 relative overflow-hidden">
       {/* Header */}
       <div className="flex justify-between items-center p-6 bg-white shadow-sm z-10 w-full shrink-0">
-        <button 
+        <button
           onClick={onBack}
           className="flex items-center gap-2 px-6 py-3 bg-slate-100 text-slate-600 font-bold rounded-2xl hover:bg-slate-200 transition-all active:scale-95"
         >
-          <ArrowLeft size={24} /> 
+          <ArrowLeft size={24} />
           {t.home}
         </button>
         <h1 className="text-3xl font-black text-sky-600 flex items-center gap-3">
@@ -123,7 +103,54 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
       {/* Content */}
       <div className="flex-1 overflow-y-auto w-full p-6 md:p-8 xl:p-12 pb-32">
          <div className="max-w-[1400px] mx-auto w-full flex flex-col gap-8">
-            
+
+            {/* Custom text practice */}
+            <div className="bg-white rounded-3xl shadow-[0_4px_15px_-4px_rgba(0,0,0,0.1)] border-2 border-sky-100 p-5 md:p-6 flex flex-col gap-4">
+               <div className="flex items-center gap-3">
+                 <div className="p-2.5 bg-sky-100 rounded-xl">
+                   <Edit3 size={24} className="text-sky-600" />
+                 </div>
+                 <h2 className="text-2xl font-black text-slate-800 tracking-wide">{t.customText}</h2>
+               </div>
+
+               <textarea
+                 value={customText}
+                 onChange={(e) => {
+                   setCustomText(e.target.value);
+                   if (isEmptyError) setIsEmptyError(false);
+                 }}
+                 rows={4}
+                 placeholder={t.customPlaceholder}
+                 className="w-full resize-y rounded-2xl border-2 border-slate-200 focus:border-sky-400 focus:outline-none p-4 text-lg text-slate-700 font-sans leading-relaxed custom-scrollbar"
+               />
+
+               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                 <p className="text-sm text-slate-400 font-medium">{t.customHint}</p>
+                 <div className="flex items-center gap-3">
+                   {isEmptyError && (
+                     <span className="text-sm font-bold text-red-500">{t.customEmpty}</span>
+                   )}
+                   <button
+                     onClick={() => {
+                       setCustomText('');
+                       setIsEmptyError(false);
+                     }}
+                     className="flex items-center justify-center gap-2 px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl transition-all active:scale-95"
+                   >
+                     <Eraser size={18} />
+                     {t.customClear}
+                   </button>
+                   <button
+                     onClick={handleCustomStart}
+                     className="flex items-center justify-center gap-2 px-5 py-3 bg-sky-500 hover:bg-sky-400 text-white font-bold rounded-xl shadow-sm transition-all active:scale-95"
+                   >
+                     <Play size={18} />
+                     {t.customStart}
+                   </button>
+                 </div>
+               </div>
+            </div>
+
             {/* Built-in list (Poems) */}
             <div className="flex-1 flex flex-col gap-6">
                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-2">
@@ -135,8 +162,8 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
                      {t.selectPoem}
                    </h2>
                  </div>
-                 
-                 <button 
+
+                 <button
                    onClick={handleRandom}
                    className="flex items-center justify-center gap-2 px-5 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 font-bold rounded-xl transition-all shadow-sm active:scale-95"
                  >
@@ -144,7 +171,7 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
                    {lang === 'zh' ? '随机挑选' : 'Random'}
                  </button>
                </div>
-               
+
                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 gap-4 md:gap-5 auto-rows-fr">
                   {BUILT_IN_ARTICLES.map((article, idx) => {
                     let mainTitle = article.title;
@@ -154,9 +181,9 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
                       mainTitle = match[1];
                       author = match[2];
                     }
-                    
+
                     const design = getCardDesign(article.title, idx);
-                    
+
                     return (
                       <motion.button
                         whileHover={{ y: -4, scale: 1.02 }}
@@ -169,7 +196,7 @@ export default function PracticeMenu({ lang, onBack, onSelectArticle }: Practice
                             {design.emoji}
                          </div>
                          <div className="absolute inset-0 bg-white/20 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                         
+
                          <span className="relative z-10 text-xl md:text-2xl font-black text-slate-800 tracking-wide drop-shadow-sm group-hover:-translate-y-1 transition-transform">
                            {mainTitle}
                          </span>

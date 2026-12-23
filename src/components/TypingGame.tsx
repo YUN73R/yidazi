@@ -5,8 +5,18 @@ import { getFingerForKey } from '../data/keyboard';
 import VirtualKeyboard from './VirtualKeyboard';
 import VirtualHands from './VirtualHands';
 import { playCorrectSound, playErrorSound } from '../utils/audio';
-import { Star, XCircle, ArrowLeft, Flame } from 'lucide-react';
+import { Star, XCircle, ArrowLeft, Flame, Volume2, VolumeX, RotateCcw } from 'lucide-react';
 import { i18n } from '../data/i18n';
+import {
+  computeAccuracy,
+  computeCpm,
+  computeStars,
+  computeWpm,
+  isCaseSensitiveTarget,
+  isPrefixCorrect,
+  resolveIncomingValue,
+  shouldSpawnParticle,
+} from '../utils/typing';
 
 interface TypingGameProps {
   level: Level;
@@ -15,28 +25,50 @@ interface TypingGameProps {
   lang: Language;
 }
 
+interface Particle {
+  id: number;
+  text: string;
+  x: number;
+}
+
 export default function TypingGame({ level, onComplete, onBack, lang }: TypingGameProps) {
   const [contentIndex, setContentIndex] = useState(0);
   const [charIndex, setCharIndex] = useState(0);
   const [errors, setErrors] = useState(0);
   const [totalStrokes, setTotalStrokes] = useState(0);
-  
+
   const [pressedKey, setPressedKey] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
   const [combo, setCombo] = useState(0);
   const [showCombo, setShowCombo] = useState(false);
-  const [particles, setParticles] = useState<{id: number, text: string, x: number}[]>([]);
-  
+  const [particles, setParticles] = useState<Particle[]>([]);
+
   const [inputText, setInputText] = useState('');
   const validatedTextRef = useRef('');
   const lastCompletedWordRef = useRef('');
   const inputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
 
-  const [startTime] = useState(Date.now());
+  const [startTime, setStartTime] = useState<number | null>(null);
   const [mistakeKeys, setMistakeKeys] = useState<Record<string, number>>({});
+  const [soundOn, setSoundOn] = useState(true);
+  const [imeActive, setImeActive] = useState(false);
+
+  const activeLineRef = useRef<HTMLDivElement>(null);
 
   const t = i18n[lang];
+
+  useEffect(() => {
+    setSoundOn(localStorage.getItem('yidaziSound') !== 'off');
+  }, []);
+
+  const toggleSound = () => {
+    setSoundOn(prev => {
+      const next = !prev;
+      localStorage.setItem('yidaziSound', next ? 'on' : 'off');
+      return next;
+    });
+  };
 
   useEffect(() => {
      if (contentIndex < level.content.length) {
@@ -53,10 +85,13 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
   const currentItem = level.content[contentIndex];
   const isPracticeMode = level.mode === 'poem';
   const isChineseLevel = typeof currentItem === 'object' && currentItem !== null && currentItem.type !== 'newline';
-  const currentWord = isChineseLevel ? ((currentItem as any).pinyin || (currentItem as any).text || '') : (currentItem as string) || '';
-  const currentChineseText = isChineseLevel ? (currentItem as any).text : '';
+  const currentWord: string = isChineseLevel
+    ? ((currentItem as any).pinyin || (currentItem as any).text || '')
+    : (typeof currentItem === 'string' ? currentItem : '');
+  const currentChineseText = isChineseLevel ? ((currentItem as any).text as string) : '';
 
-  const targetChar = currentWord ? currentWord[charIndex]?.toLowerCase() : '';
+  const rawTargetChar = currentWord ? currentWord[charIndex] ?? '' : '';
+  const targetChar = rawTargetChar.toLowerCase();
   const targetFinger = targetChar ? getFingerForKey(targetChar) : null;
   const pressedFinger = pressedKey ? getFingerForKey(pressedKey) : null;
 
@@ -69,10 +104,8 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
     } else {
       setShowCombo(false);
     }
+    return;
   }, [combo]);
-
-  // Level complete check
-  /* Auto transition removed - user must click continue */
 
   // Keep focus on hidden input
   useEffect(() => {
@@ -82,12 +115,19 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
     return () => document.removeEventListener('click', handleFocus);
   }, [contentIndex]);
 
+  // Follow the active line while practicing long texts
+  useEffect(() => {
+    if (isPracticeMode) {
+      activeLineRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [contentIndex, isPracticeMode]);
+
   const spawnParticle = () => {
       const emojis = ['⭐', '🌟', '✨', '🎉', '🚀', '🎈', '🎊'];
-      const newParticle = { 
-        id: Date.now() + Math.random(), 
-        text: emojis[Math.floor(Math.random() * emojis.length)], 
-        x: (Math.random() - 0.5) * 300 
+      const newParticle = {
+        id: Date.now() + Math.random(),
+        text: emojis[Math.floor(Math.random() * emojis.length)],
+        x: (Math.random() - 0.5) * 300
       };
       setParticles(prev => [...prev, newParticle]);
       setTimeout(() => {
@@ -99,13 +139,14 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
      if (val === validatedTextRef.current) return;
      if (contentIndex >= level.content.length) return;
 
-     let processVal = val;
+     // A word that contains capitals must be typed with exact casing (stages 6, 7 and any
+     // mixed-case content such as the grand test). All-lowercase words stay forgiving.
+     const caseSensitive = isCaseSensitiveTarget(currentWord);
+
+     // The previous word is only relevant for the very next event, so it is consumed once.
      const lastWord = lastCompletedWordRef.current;
-     if (lastWord && processVal.startsWith(lastWord)) {
-         processVal = processVal.substring(lastWord.length);
-     } else if (lastWord && !processVal.startsWith(lastWord) && processVal.length > 0) {
-         lastCompletedWordRef.current = '';
-     }
+     lastCompletedWordRef.current = '';
+     const processVal = resolveIncomingValue(currentWord, val, lastWord, caseSensitive);
 
      if (processVal.length < validatedTextRef.current.length) {
          // Backspace allowed
@@ -115,55 +156,51 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
          return;
      }
 
-     const isCaseSensitive = level.stage === 6 || level.stage === 7;
-     
-     const targetPrefix = isCaseSensitive 
-       ? currentWord.substring(0, processVal.length)
-       : currentWord.substring(0, processVal.length).toLowerCase();
-       
-     const typedPrefix = isCaseSensitive
-       ? processVal
-       : processVal.toLowerCase();
-
-     if (targetPrefix === typedPrefix) {
-         // Correct!
+     if (isPrefixCorrect(currentWord, processVal, caseSensitive)) {
          const addedLen = processVal.length - validatedTextRef.current.length;
+         const wordCompleted = processVal.length === currentWord.length;
+
          validatedTextRef.current = processVal;
-         setInputText(processVal); 
+         setInputText(processVal);
          setCharIndex(processVal.length);
          setIsError(false);
-         
+
          if (addedLen > 0) {
+             // The clock only starts on the first real keystroke, so reading time does not
+             // drag the CPM/WPM numbers down.
+             if (startTime === null) setStartTime(Date.now());
              setTotalStrokes(prev => prev + addedLen);
              setCombo(prev => prev + addedLen);
-             playCorrectSound();
-             spawnParticle();
+             if (soundOn) playCorrectSound();
+             if (shouldSpawnParticle(combo + addedLen, wordCompleted)) spawnParticle();
          }
 
-         if (processVal.length === currentWord.length) {
+         if (wordCompleted) {
              lastCompletedWordRef.current = processVal;
              setContentIndex(prev => prev + 1);
              setCharIndex(0);
              setInputText('');
              validatedTextRef.current = '';
          }
-     } else {
-         // Incorrect! Revert to validated
-         setInputText(validatedTextRef.current);
-         setIsError(true);
-         setErrors(prev => prev + 1);
-         setCombo(0);
-         setTotalStrokes(prev => prev + 1);
-         
-         if (currentWord[processVal.length - 1]) {
-             const expectedChar = isCaseSensitive ? currentWord[processVal.length - 1] : currentWord[processVal.length - 1].toLowerCase();
-             setMistakeKeys(prev => ({ ...prev, [expectedChar]: (prev[expectedChar] || 0) + 1 }));
-         }
-
-         playErrorSound();
-         setTimeout(() => setIsError(false), 400);
+         return;
      }
-  }, [currentWord, level.stage, contentIndex, level.content.length, level.mode]);
+
+     // Incorrect! Revert to the last validated prefix
+     setInputText(validatedTextRef.current);
+     setIsError(true);
+     setErrors(prev => prev + 1);
+     setCombo(0);
+     setTotalStrokes(prev => prev + 1);
+
+     const expectedChar = currentWord[processVal.length - 1];
+     if (expectedChar) {
+         const key = caseSensitive ? expectedChar : expectedChar.toLowerCase();
+         setMistakeKeys(prev => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+     }
+
+     if (soundOn) playErrorSound();
+     setTimeout(() => setIsError(false), 400);
+  }, [currentWord, contentIndex, level.content.length, soundOn, combo, startTime]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -174,16 +211,23 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
 
   const handleCompositionStart = () => {
     isComposingRef.current = true;
+    setImeActive(true);
   };
 
   const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
     isComposingRef.current = false;
+    setImeActive(false);
     validateInput(e.currentTarget.value);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     let key = e.key;
+    // e.key is just "Shift" for both sides; use the physical code so the right pinky lights up.
+    if (key === 'Shift') {
+       key = e.code === 'ShiftRight' ? 'ShiftRight' : 'ShiftLeft';
+    }
     if (e.key === 'Process' || e.key === 'Unidentified') {
+       setImeActive(true);
        if (e.code && e.code.startsWith('Key')) {
            key = e.code.replace('Key', '');
        }
@@ -195,23 +239,40 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
       setPressedKey(null);
   };
 
+  const restart = () => {
+    validatedTextRef.current = '';
+    lastCompletedWordRef.current = '';
+    setContentIndex(0);
+    setCharIndex(0);
+    setErrors(0);
+    setTotalStrokes(0);
+    setInputText('');
+    setCombo(0);
+    setMistakeKeys({});
+    setParticles([]);
+    setIsError(false);
+    setStartTime(null);
+  };
+
   if (contentIndex >= level.content.length) {
-    const timeSpentMinutes = (Date.now() - startTime) / 60000;
-    const wpm = timeSpentMinutes > 0 ? Math.round((totalStrokes / 5) / timeSpentMinutes) : 0;
-    const cpm = timeSpentMinutes > 0 ? Math.round(totalStrokes / timeSpentMinutes) : 0;
-    const accuracyVal = totalStrokes === 0 ? 100 : Math.max(0, Math.round(100 - (errors / totalStrokes) * 100));
-    
-    const sortedMistakes = Object.entries(mistakeKeys).sort((a,b) => (b[1] as number) - (a[1] as number)).slice(0, 3);
+    const elapsedMs = startTime === null ? 0 : Date.now() - startTime;
+    const wpm = computeWpm(totalStrokes, elapsedMs);
+    const cpm = computeCpm(totalStrokes, elapsedMs);
+    const accuracyVal = computeAccuracy(totalStrokes, errors);
+    const stars = computeStars(accuracyVal);
+    const canContinue = isPracticeMode || stars >= 1;
+
+    const sortedMistakes = Object.entries(mistakeKeys).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-sky-50 h-full w-full">
-        <motion.div 
+        <motion.div
           initial={{ scale: 0 }}
           animate={{ scale: 1 }}
           className="bg-white p-12 rounded-[3rem] shadow-2xl flex flex-col items-center gap-6 max-w-3xl w-full mx-4"
         >
           <h2 className="text-5xl font-black text-amber-500 mb-2">{t.levelComplete}</h2>
-          
+
           <div className="flex gap-4 mb-4">
             {[1, 2, 3].map((star) => (
                <motion.div
@@ -220,13 +281,13 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
                  animate={{ opacity: 1, scale: 1 }}
                  transition={{ delay: star * 0.2, type: 'spring' }}
                >
-                 <Star 
-                   size={80} 
+                 <Star
+                   size={80}
                    className={
-                     (accuracyVal >= (star === 3 ? 95 : star === 2 ? 80 : 0))
-                     ? "fill-amber-400 text-amber-500 drop-shadow-md" 
+                     star <= stars
+                     ? "fill-amber-400 text-amber-500 drop-shadow-md"
                      : "fill-slate-200 text-slate-300"
-                   } 
+                   }
                  />
                </motion.div>
             ))}
@@ -253,7 +314,7 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
 
           {sortedMistakes.length > 0 && (
             <div className="w-full bg-orange-50 p-6 rounded-2xl flex flex-col items-center mb-4">
-               <span className="text-orange-500 font-bold mb-3">{lang === 'zh' ? '易错按键分析' : 'Tricky Keys'}</span>
+               <span className="text-orange-500 font-bold mb-3">{t.trickyKeys}</span>
                <div className="flex gap-4">
                   {sortedMistakes.map(([key, count]) => (
                     <div key={key} className="flex flex-col items-center">
@@ -267,15 +328,37 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
             </div>
           )}
 
-          <button 
-            onClick={() => {
-              const stars = accuracyVal >= 95 ? 3 : accuracyVal >= 80 ? 2 : 1;
-              onComplete(stars);
-            }}
-            className="mt-4 px-12 py-5 bg-sky-500 hover:bg-sky-400 text-white text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95 w-full md:w-auto"
-          >
-            {t.continue}
-          </button>
+          {!canContinue && (
+            <div className="w-full text-center text-orange-600 font-bold bg-orange-50 rounded-2xl px-6 py-4">
+              {t.needBetter}
+            </div>
+          )}
+
+          <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
+            <button
+              onClick={onBack}
+              className="px-8 py-5 bg-white border-2 border-slate-200 text-slate-500 text-xl font-bold rounded-2xl shadow-sm transition-transform active:scale-95"
+            >
+              {t.backToMap}
+            </button>
+
+            {canContinue ? (
+              <button
+                onClick={() => onComplete(stars)}
+                className="px-12 py-5 bg-sky-500 hover:bg-sky-400 text-white text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95"
+              >
+                {t.continue}
+              </button>
+            ) : (
+              <button
+                onClick={restart}
+                className="flex items-center justify-center gap-2 px-12 py-5 bg-amber-400 hover:bg-amber-300 text-amber-900 text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95"
+              >
+                <RotateCcw size={24} />
+                {t.retry}
+              </button>
+            )}
+          </div>
         </motion.div>
       </div>
     );
@@ -302,7 +385,7 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
       });
   }
   const nonEmptyPracticeLines = practiceLines.filter(line => line.length > 0);
-  
+
   let currentLineIdx = 0;
   if (isPracticeMode) {
       nonEmptyPracticeLines.forEach((line, i) => {
@@ -311,53 +394,75 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
           }
       });
   }
-  
-  // Show exactly 2 lines (current and next)
-  const startLine = currentLineIdx;
-  const visibleLines = nonEmptyPracticeLines.slice(startLine, startLine + 2);
+
+  // Show the previous line plus the current one and the next one
+  const startLine = Math.max(0, currentLineIdx - 1);
+  const visibleLines = nonEmptyPracticeLines.slice(startLine, startLine + 3);
 
   return (
     <div className="flex flex-col h-full w-full bg-sky-50 overflow-hidden relative">
-      
+
       {/* Header / Nav */}
       <div className="flex justify-between items-center p-6 pb-0">
-        <button 
+        <button
           onClick={onBack}
           className="flex items-center gap-2 px-6 py-3 bg-white text-slate-600 font-bold rounded-2xl shadow-sm hover:shadow-md transition-all active:scale-95"
         >
-          <ArrowLeft size={24} /> 
+          <ArrowLeft size={24} />
           {t.backToMap}
         </button>
-        
+
         <div className="flex-1 max-w-xl mx-8 bg-white h-6 rounded-full overflow-hidden shadow-inner border-2 border-slate-100">
-          <motion.div 
+          <motion.div
             className="h-full bg-green-400"
             initial={{ width: 0 }}
             animate={{ width: `${progressPercent}%` }}
             transition={{ duration: 0.3 }}
           />
         </div>
-        
+
         <div className="flex gap-4 items-center bg-white px-6 py-3 rounded-2xl shadow-sm font-bold text-slate-600 text-xl">
           <div className="flex items-center gap-2">
-            <XCircle className="text-red-400" /> 
+            <XCircle className="text-red-400" />
             {errors}
           </div>
           <div className="w-px h-6 bg-slate-200" />
           <div className="flex items-center gap-2 text-green-500">
             {totalStrokes === 0 ? 100 : Math.max(0, Math.round(100 - (errors / totalStrokes) * 100))}%
           </div>
+          <div className="w-px h-6 bg-slate-200" />
+          <button
+            onClick={toggleSound}
+            title={soundOn ? t.soundOn : t.soundOff}
+            className="flex items-center justify-center text-slate-400 hover:text-sky-500 transition-colors active:scale-95"
+          >
+            {soundOn ? <Volume2 size={24} /> : <VolumeX size={24} />}
+          </button>
         </div>
       </div>
 
       {/* Main Game Area */}
       <div className="flex-1 min-h-0 flex flex-col items-center pt-8 pb-2 px-4 md:px-8 relative justify-start w-full mt-4">
-        
+
+        {/* Input method (IME) warning: a composition in progress means Chinese input is on */}
+        <AnimatePresence>
+          {imeActive && (
+            <motion.div
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="absolute top-0 left-1/2 -translate-x-1/2 z-[110] bg-red-500/95 text-white font-bold text-lg md:text-xl px-6 py-3 rounded-2xl shadow-lg flex items-center gap-2"
+            >
+              {t.imeWarning}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Combo Indicator (Absolute positioned between header and text container) */}
         <div className="absolute -top-8 left-0 right-0 flex justify-center items-start pointer-events-none z-[100]">
            <AnimatePresence>
              {showCombo && (
-               <motion.div 
+               <motion.div
                   initial={{ opacity: 0, y: -10, scale: 0.8 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9, y: 10 }}
@@ -418,7 +523,7 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
             >
               <div className="flex flex-wrap justify-center items-center gap-x-1 gap-y-2 md:gap-y-4 md:gap-x-2">
                 {currentWord?.split('').map((char, idx) => (
-                  <span 
+                  <span
                     key={idx}
                     className={`
                       text-5xl md:text-6xl lg:text-7xl xl:text-[6rem] font-black font-mono
@@ -441,8 +546,15 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
           </AnimatePresence>
           ) : (
             <div className={`w-full max-w-5xl mx-auto rounded-[2rem] bg-white/90 backdrop-blur-sm shadow-xl border-b-[6px] border-sky-100 flex flex-col items-center justify-start py-5 px-4 md:px-6 gap-4 md:gap-6 ${isError ? 'animate-shake bg-red-50 border-red-200' : ''} max-h-[25vh] md:max-h-[30vh] overflow-y-auto custom-scrollbar relative z-10 w-full`}>
-               {visibleLines.map((line, lIdx) => (
-                 <div key={startLine + lIdx} className="flex flex-wrap items-end gap-2 justify-center w-full leading-relaxed">
+               {visibleLines.map((line, lIdx) => {
+                 const lineHasActive = line.some((item: any) => item.globalIndex === contentIndex);
+
+                 return (
+                 <div
+                   key={startLine + lIdx}
+                   ref={lineHasActive ? activeLineRef : undefined}
+                   className="flex flex-wrap items-end gap-2 justify-center w-full leading-relaxed"
+                 >
                     {line.map((item: any) => {
                        const isActive = item.globalIndex === contentIndex;
                        const isPast = item.globalIndex < contentIndex;
@@ -462,7 +574,7 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
                                 </span>
                              )}
 
-                             {level.mode === 'poem' && (
+                             {level.mode === 'poem' && item.pinyin && (
                                 <span className={`text-lg md:text-xl lg:text-2xl font-black mt-1 ${isPast ? 'text-slate-400' : isActive ? 'text-sky-600 drop-shadow-md scale-[1.1]' : 'text-slate-800'}`}>
                                    {item.text}
                                 </span>
@@ -471,30 +583,31 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
                        );
                     })}
                  </div>
-               ))}
+                 );
+               })}
             </div>
           )}
         </div>
 
         {/* Combined Keyboard and Hands Section */}
         <div className="w-full flex flex-col items-center justify-end shrink-0 relative mt-2 md:mt-4 pb-2 z-10 w-full">
-          
+
           <div className="w-full max-w-5xl mx-auto relative z-10 scale-[0.8] sm:scale-90 lg:scale-[0.95] xl:scale-100 origin-bottom">
-               <VirtualKeyboard 
-                 targetKey={targetChar} 
-                 pressedKey={pressedKey} 
-                 isError={isError} 
+               <VirtualKeyboard
+                 targetKey={rawTargetChar}
+                 pressedKey={pressedKey}
+                 isError={isError}
                />
           </div>
 
           <div className="flex items-start justify-center w-full pointer-events-none z-20 scale-[0.8] sm:scale-90 lg:scale-[0.95] xl:scale-100 origin-top mt-1">
-              <VirtualHands 
-                targetFinger={targetFinger} 
+              <VirtualHands
+                targetFinger={targetFinger}
                 pressedFinger={pressedFinger}
                 isError={isError}
               />
           </div>
-          
+
         </div>
       </div>
     </div>

@@ -146,20 +146,31 @@ export const LEVELS: Level[] = [
   }
 ];
 
-const allPreviousContents = LEVELS.flatMap(l => l.content);
-// Shuffle for the grand test
-const shuffled = [...allPreviousContents].sort(() => 0.5 - Math.random()).slice(0, 20); // Take 20 random items for the test
+/**
+ * The grand test draws a random mix from the previous stages.
+ * It is built on demand instead of at module load time so that:
+ *  - a page reload does not silently change the level content mid-session
+ *  - the module stays free of side effects (safe for tests / SSR / prerender)
+ */
+export function buildGrandTestLevel(): Level {
+  const pool = LEVELS.flatMap(level => level.content);
+  const shuffled = [...pool].sort(() => 0.5 - Math.random()).slice(0, 20);
 
-LEVELS.push({
-  id: 10,
-  stage: 10,
-  title: {
-    en: "Stage 10: Grand Test",
-    zh: "第 10 关：大测试"
-  },
-  description: {
-    en: "A mix of everything you've learned!",
-    zh: "前面9关内容的随机综合测试！"
-  },
-  content: shuffled
-});
+  return {
+    id: 10,
+    stage: 10,
+    title: {
+      en: "Stage 10: Grand Test",
+      zh: "第 10 关：大测试"
+    },
+    description: {
+      en: "A mix of everything you've learned!",
+      zh: "前面9关内容的随机综合测试！"
+    },
+    content: shuffled
+  };
+}
+
+export function getAllLevels(): Level[] {
+  return [...LEVELS, buildGrandTestLevel()];
+}

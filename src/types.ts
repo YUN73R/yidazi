@@ -6,7 +6,7 @@ export interface KeyMap {
   key: string;
   display?: string;
   finger: FingerId;
-  width?: string;
+  units?: number;
 }
 
 export interface LevelContent {
@@ -23,4 +23,4 @@ export interface Level {
   mode?: 'standard' | 'poem';
 }
 
-export type ViewState = 'menu' | 'map' | 'game' | 'practice';
+export type ViewState = 'menu' | 'map' | 'game' | 'practice' | 'keyboard';
