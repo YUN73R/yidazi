@@ -239,7 +239,7 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
       setPressedKey(null);
   };
 
-  const restart = () => {
+  const restart = useCallback(() => {
     validatedTextRef.current = '';
     lastCompletedWordRef.current = '';
     setContentIndex(0);
@@ -252,16 +252,39 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
     setParticles([]);
     setIsError(false);
     setStartTime(null);
-  };
+  }, []);
 
-  if (contentIndex >= level.content.length) {
-    const elapsedMs = startTime === null ? 0 : Date.now() - startTime;
-    const wpm = computeWpm(totalStrokes, elapsedMs);
-    const cpm = computeCpm(totalStrokes, elapsedMs);
-    const accuracyVal = computeAccuracy(totalStrokes, errors);
-    const stars = computeStars(accuracyVal);
-    const canContinue = isPracticeMode || stars >= 1;
+  const isFinished = contentIndex >= level.content.length;
+  const elapsedMs = isFinished && startTime !== null ? Date.now() - startTime : 0;
+  const wpm = computeWpm(totalStrokes, elapsedMs);
+  const cpm = computeCpm(totalStrokes, elapsedMs);
+  const accuracyVal = computeAccuracy(totalStrokes, errors);
+  const stars = computeStars(accuracyVal);
+  const canContinue = isPracticeMode || stars >= 1;
 
+  // Result screen shortcuts: Esc goes back, Space or Enter confirms the main action.
+  useEffect(() => {
+    if (!isFinished) return;
+    const handleResultKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onBack();
+        return;
+      }
+      if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') {
+        e.preventDefault();
+        if (canContinue) {
+          onComplete(stars);
+        } else {
+          restart();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleResultKey);
+    return () => window.removeEventListener('keydown', handleResultKey);
+  }, [isFinished, canContinue, stars, onBack, onComplete, restart]);
+
+  if (isFinished) {
     const sortedMistakes = Object.entries(mistakeKeys).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
     return (
@@ -337,25 +360,28 @@ export default function TypingGame({ level, onComplete, onBack, lang }: TypingGa
           <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
             <button
               onClick={onBack}
-              className="px-8 py-5 bg-white border-2 border-slate-200 text-slate-500 text-xl font-bold rounded-2xl shadow-sm transition-transform active:scale-95"
+              className="flex items-center justify-center gap-3 px-8 py-5 bg-white border-2 border-slate-200 text-slate-500 text-xl font-bold rounded-2xl shadow-sm transition-transform active:scale-95"
             >
               {t.backToMap}
+              <kbd className="px-2 py-1 bg-slate-100 border border-slate-300 rounded-md text-xs font-mono text-slate-500">{t.keyEsc}</kbd>
             </button>
 
             {canContinue ? (
               <button
                 onClick={() => onComplete(stars)}
-                className="px-12 py-5 bg-sky-500 hover:bg-sky-400 text-white text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95"
+                className="flex items-center justify-center gap-3 px-12 py-5 bg-sky-500 hover:bg-sky-400 text-white text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95"
               >
                 {t.continue}
+                <kbd className="px-2 py-1 bg-white/25 border border-white/40 rounded-md text-xs font-mono text-white">{t.keySpaceEnter}</kbd>
               </button>
             ) : (
               <button
                 onClick={restart}
-                className="flex items-center justify-center gap-2 px-12 py-5 bg-amber-400 hover:bg-amber-300 text-amber-900 text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95"
+                className="flex items-center justify-center gap-3 px-12 py-5 bg-amber-400 hover:bg-amber-300 text-amber-900 text-2xl font-bold rounded-2xl shadow-lg transition-transform active:scale-95"
               >
                 <RotateCcw size={24} />
                 {t.retry}
+                <kbd className="px-2 py-1 bg-amber-300/70 border border-amber-500/40 rounded-md text-xs font-mono text-amber-900">{t.keySpaceEnter}</kbd>
               </button>
             )}
           </div>
